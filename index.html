@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Arcade Bubble Shooter</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body {
+            background-color: #0b0f19;
+            font-family: system-ui, -apple-system, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            color: #fff;
+        }
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 420px;
+            height: 100%;
+            max-height: 780px;
+            background: #111827;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.8);
+        }
+        /* Top HUD Header Panel */
+        #hud-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 20px;
+            background: #030712;
+            border-bottom: 2px solid #1f2937;
+            font-family: monospace;
+            font-size: 1.1rem;
+            font-weight: bold;
+        }
+        .hud-item {
+            color: #38bdf8;
+        }
+        /* Active Game Board View Field Box */
+        #canvas-wrapper {
+            flex-grow: 1;
+            position: relative;
+            background: #111827;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        /* Menu Screen Screens Overlays System Configs */
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(3, 7, 18, 0.96);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            padding: 30px;
+            text-align: center;
+        }
+        .hidden {
+            display: none !important;
+        }
+        h1 {
+            font-size: 2.6rem;
+            color: #a855f7;
+            margin-bottom: 12px;
+            letter-spacing: 2px;
+            font-weight: 900;
+            text-shadow: 0 0 15px rgba(168, 85, 247, 0.4);
+        }
+        p {
+            color: #9ca3af;
+            font-size: 1rem;
+            line-height: 1.6;
+            margin-bottom: 40px;
+            max-width: 280px;
+        }
+        .action-btn {
+            padding: 16px 45px;
+            font-size: 1.3rem;
+            font-weight: bold;
+            background: #a855f7;
+            color: #fff;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 6px 20px rgba(168, 85, 247, 0.4);
+            letter-spacing: 1px;
+            text-transform: uppercase;
+        }
+        .action-btn:active {
+            transform: scale(0.97);
+            background: #9333ea;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="hud-bar">
+            <div>SCORE: <span id="score-val" class="hud-item">0</span></div>
+            <div>STATUS: <span id="status-val" style="color: #10b981;">LIVE</span></div>
+        </div>
+
+        <div id="home-screen" class="screen">
+            <h1>BUBBLE SHOOTER</h1>
+            <p>Tap anywhere inside the arena to aim and launch bubbles. Match 3 or more of the same color to pop them!</p>
+            <button class="action-btn" id="start-btn">LAUNCH GAME</button>
+        </div>
+
+        <div id="end-screen" class="screen hidden">
+            <h1 id="end-title">GAME OVER</h1>
+            <p id="end-body">Your final total matches cleared score.</p>
+            <button class="action-btn" id="restart-btn">PLAY AGAIN</button>
+        </div>
+
+        <div id="canvas-wrapper">
+            <canvas id="gameCanvas"></canvas>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Virtual internal structural coordinates mappings
+        const baseWidth = 440;
+        const baseHeight = 680;
+
+        // UI Document hooks reference elements anchors
+        const homeScreen = document.getElementById('home-screen');
+        const endScreen = document.getElementById('end-screen');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        const scoreHud = document.getElementById('score-val');
+        const statusHud = document.getElementById('status-val');
+        const endTitle = document.getElementById('end-title');
+        const endBody = document.getElementById('end-body');
+
+        // Active tracking arrays memory state parameters variables logs
+        let gameActive = false;
+        let score = 0;
+        let animationFrameId;
+
+        // Grid Matrix Structural configurations geometry layout parameters
+        const bubbleRadius = 20;
+        const gridRows = 9;
+        const gridCols = 10;
+        let gridMatrix = []; // Contains empty structural cell definitions matrices layout row paths
+
+        const bubbleColorsPool = ['#ef4444', '#3b82f6', '#10b981', '#eab308', '#a855f7'];
+
+        // Projectile Shooter State values logs
+        let activeProjectile = null;
+        let nextQueuedColor = '';
+        const shooterCenterPos = { x: baseWidth / 2, y: baseHeight - 40 };
+
+        function resizeCanvas() {
+            const wrapper = document.getElementById('canvas-wrapper');
+            canvas.width = wrapper.clientWidth;
+            canvas.height = wrapper.clientHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        function getScale() {
+            return { x: canvas.width / baseWidth, y: canvas.height / baseHeight };
+        }
+
+        // --- MOBILE AIM-AND-TAP SHOOT ROUTER LINK COUPLINGS ---
+        canvas.addEventListener('click', (e) => {
+            if (!gameActive || activeProjectile.isMoving) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const scale = getScale();
+            const touchX = (e.clientX - rect.left) / scale.x;
+            const touchY = (e.clientY - rect.top) / scale.y;
+
+            // Compute vector directional properties values from launch base center tracking logs
+            let dx = touchX - shooterCenterPos.x;
+            let dy = touchY - shooterCenterPos.y;
+            
+            // Avoid backward firing errors variables constraints overrides
+            if (dy >= -10) return;
+
+            let distance = Math.sqrt(dx * dx + dy * dy);
+            activeProjectile.vx = (dx / distance) * 9; // Launch firing translation velocity speed factor
+            activeProjectile.vy = (dy / distance) * 9;
+            activeProjectile.isMoving = true;
+        });
+
+        // --- GRID MATRIX REBUILDER DATA INITIALIZERS ---
+        function initGridRowsSetup() {
+            gridMatrix = [];
+            for (let r = 0; r < gridRows; r++) {
+                gridMatrix[r] = [];
+                for (let c = 0; c < gridCols; c++) {
+                    // Populate initial ceiling bubble rows clusters safely arrays mapping data parameters
+                    if (r < 4) {
+                        gridMatrix[r][c] = getRandomColor();
+                    } else {
+                        gridMatrix[r][c] = null;
+                    }
+                }
+            }
+            nextQueuedColor = getRandomColor();
+            reloadShooterMagazine();
+        }
+
+        function reloadShooterMagazine() {
+            activeProjectile = {
+                x: shooterCenterPos.x,
+                y: shooterCenterPos.y,
+                color: nextQueuedColor,
+                vx: 0, vy: 0,
+                isMoving: false
+            };
+            nextQueuedColor = getRandomColor();
+        }
+
+        function getRandomColor() {
+            return bubbleColorsPool[Math.floor(Math.random() * bubbleColorsPool.length)];
+        }
+
+        // --- COORDINATES TO HEXAGONAL GRID INDEX MAPPINGS ---
+        function getGridCoordinates(row, col) {
+            let offsetShift = (row % 2 === 1) ? bubbleRadius : 0;
+            return {
+                x: col * (bubbleRadius * 2) + bubbleRadius + offsetShift,
+                y: row * (bubbleRadius * 1.7) + bubbleRadius + 4
+            };
+        }
+
+        // --- CORE PROJECTILE TICK UPDATES & SNAP COLLISION LOGIC ---
+        function processPhysicsTick() {
+            if (!activeProjectile.isMoving) return;
+
+            activeProjectile.x += activeProjectile.vx;
+            activeProjectile.y += activeProjectile.vy;
+
+            // Reflective lateral bounding box wall collisions constraints triggers
+            if (activeProjectile.x - bubbleRadius <= 0) {
+                activeProjectile.x = bubbleRadius;
+                activeProjectile.vx *= -1;
+            }
+            if (activeProjectile.x + bubbleRadius >= baseWidth) {
+                activeProjectile.x = baseWidth - bubbleRadius;
+                activeProjectile.vx *= -1;
+            }
+
+            // Ceiling impact landing condition override
+            if (activeProjectile.y - bubbleRadius <= 0) {
+                snapBubbleToGridMatrix(activeProjectile.x, activeProjectile.y);
+                return;
+            }
+
+            // Run standard proximity checking loops evaluation sweeps directly against grid elements mappings
+            for (let r = 0; r < gridRows; r++) {
+                for (let c = 0; c < gridCols; c++) {
+                    if (!gridMatrix[r][c]) continue;
+
+                    let targetPos = getGridCoordinates(r, c);
+                    let dx = activeProjectile.x - targetPos.x;
+                    let dy = activeProjectile.y - targetPos.y;
+                    let distSq = dx * dx + dy * dy;
+
+                    // Proximity intersection check achieved validation criteria limits logs values
+                    if (distSq < (bubbleRadius * 2) * (bubbleRadius * 2) * 0.88) {
+                        snapBubbleToGridMatrix(activeProjectile.x, activeProjectile.y);
+                        return;
+                    }
+                }
+            }
+        }
+
+        function snapBubbleToGridMatrix(x, y) {
+            let closestRow = -1;
+            let closestCol = -1;
+            let absoluteMinDist = Infinity;
+
+            // Scan coordinate mappings grids space vectors layouts indices to lock matching empty cell target indices
+            for (let r = 0; r < gridRows; r++) {
+                for (let c = 0; c < gridCols; c++) {
+                    if (gridMatrix[r][c]) continue;
+
+                    let pos = getGridCoordinates(r, c);
+                    let dx = x - pos.x;
+                    let dy = y - pos.y;
+                    let dist = dx * dx + dy * dy;
+
+                    if (dist < absoluteMinDist) {
+                        absoluteMinDist = dist;
+                        closestRow = r;
+                        closestCol = c;
+                    }
+                }
+            }
+
+            if (closestRow !== -1 && closestCol !== -1) {
+                gridMatrix[closestRow][closestCol] = activeProjectile.color;
+                
+                // Process matching adjacent connected bubbles clusters pops sweeps calculations systems
+                let poppedMatchesList = findClusterConnectedNeighbors(closestRow, closestCol, activeProjectile.color);
+                
+                if (poppedMatchesList.length >= 3) {
+                    poppedMatchesList.forEach(cell => {
+                        gridMatrix[cell.r][cell.c] = null;
+                    });
+                    score += poppedMatchesList.length * 10;
+                    scoreHud.innerText = score;
+                    
+                    // Clear floating disconnected entries matrices maps sweeps fields runs automatically
+                    dropFloatingOrphanBubbles();
+                }
+
+                // Check failure baseline row overflow limit validation constraints scenarios matching patterns 
+                if (closestRow >= gridRows - 1) {
+                    endGameSequence(false);
+                    return;
+                }
+            }
+
+            reloadShooterMagazine();
+            checkWinConditionStatus();
+        }
+
+        // --- FLOOD FILL CLUSTER FLOATING NEIGHBORS EXTRACTIONS SYSTEM ---
+        function getNeighboringIndices(r, c) {
+            let list = [];
+            let rowShiftOdd = (r % 2 === 1);
+
+            let offsets = rowShiftOdd ? [
+                {r:-1, c:0}, {r:-1, c:1}, {r:0, c:-1}, {r:0, c:1}, {r:1, c:0}, {r:1, c:1}
+            ] : [
+                {r:-1, c:-1}, {r:-1, c:0}, {r:0, c:-1}, {r:0, c:1}, {r:1, c:-1}, {r:1, c:0}
+            ];
+
+            offsets.forEach(o => {
+                let targetR = r + o.r;
+                let targetC = c + o.c;
+                if (targetR >= 0 && targetR < gridRows && targetC >= 0 && targetC < gridCols) {
+                    list.push({ r: targetR, c: targetC });
+                }
+            });
+            return list;
+        }
+
+        function findClusterConnectedNeighbors(startRow, startCol, matchColor) {
+            let matchedPool = [];
+            let checkedVisitedMap = Array(gridRows).fill(null).map(() => Array(gridCols).fill(false));
+            let queue = [{ r: startRow, c: startCol }];
+            checkedVisitedMap[startRow][startCol] = true;
+
+            while (queue.length > 0) {
+                let current = queue.shift();
+                matchedPool.push(current);
+
+                let adjacentList = getNeighboringIndices(current.r, current.c);
+                adjacentList.forEach(n => {
+                    if (!checkedVisitedMap[n.r][n.c] && gridMatrix[n.r][n.c] === matchColor) {
+                        checkedVisitedMap[n.r][n.c] = true;
+                        queue.push(n);
+                    }
+                });
+            }
+            return matchedPool;
+        }
+
+        function dropFloatingOrphanBubbles() {
+            let ceilingConnectedMap = Array(gridRows).fill(null).map(() => Array(gridCols).fill(false));
+            let queue = [];
+
+            // Seed initial anchoring queue tracking matrices items directly out from row index 0 ceiling cells
+            for (let c = 0; c < gridCols; c++) {
+                if (gridMatrix[0][c]) {
+                    ceilingConnectedMap[0][c] = true;
+                    queue.push({ r: 0, c: c });
+                }
+            }
+
+            while (queue.length > 0) {
+                let current = queue.shift();
+                let adjacentList = getNeighboringIndices(current.r, current.c);
+                adjacentList.forEach(n => {
+                    if (!ceilingConnectedMap[n.r][n.c] && gridMatrix[n.r][n.c] !== null) {
+                        ceilingConnectedMap[n.r][n.c] = true;
+                        queue.push(n);
+                    }
+                });
+            }
+
+            // Erase floating entries that are not connected to the ceiling row anchors
+            for (let r = 0; r < gridRows; r++) {
+                for (let c = 0; c < gridCols; c++) {
+                    if (gridMatrix[r][c] && !ceilingConnectedMap[r][c]) {
+                        gridMatrix[r][c] = null;
+                        score += 5; // Reward partial breakdown items drops
+                        scoreHud.innerText = score;
+                    }
+                }
+            }
+        }
+
+        function checkWinConditionStatus() {
+            let clearEntirely = true;
+            for (let r = 0; r < gridRows; r++) {
+                for (let c = 0; c < gridCols; c++) {
+                    if (gridMatrix[r][c] !== null) {
+                        clearEntirely = false;
+                        break;
+                    }
+                }
+            }
+            if (clearEntirely) {
+                endGameSequence(true);
+            }
+        }
+
+        // --- ARTWORK RENDERING ENGINE GRAPHICS CONTROLLER ---
+        function drawSceneView() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const scale = getScale();
+
+            ctx.save();
+            ctx.scale(scale.x, scale.y);
+
+            // 1. Render Active Settled Bubble Grid Matrices elements loops 
+            for (let r = 0; r < gridRows; r++) {
+                for (let c = 0; c < gridCols; c++) {
+                    if (!gridMatrix[r][c]) continue;
+
+                    let pos = getGridCoordinates(r, c);
+                    drawSingleBubbleUnitCircle(pos.x, pos.y, gridMatrix[r][c]);
+                }
+            }
+
+            // 2. Render Launcher Base Station Indicators guidelines visualization paths
+            ctx.fillStyle = activeProjectile.color;
+            ctx.beginPath();
+            ctx.arc(shooterCenterPos.x, shooterCenterPos.y, bubbleRadius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#fff';
+            ctx.stroke();
+
+            // Next bubble display tracking window indicator layout bubble representation circles
+            ctx.fillStyle = nextQueuedColor;
+            ctx.beginPath();
+            ctx.arc(shooterCenterPos.x - 50, shooterCenterPos.y + 10, bubbleRadius * 0.7, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 3. Render Active Flying Projectile instance vector path item elements
+            if (activeProjectile.isMoving) {
+                drawSingleBubbleUnitCircle(activeProjectile.x, activeProjectile.y, activeProjectile.color);
+            }
+
+            ctx.restore();
+        }
+
+        function drawSingleBubbleUnitCircle(x, y, colorCodeHexStr) {
+            ctx.fillStyle = colorCodeHexStr;
+            ctx.beginPath();
+            ctx.arc(x, y, bubbleRadius - 1, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Reflection gloss node highlight effect vectors circle designs properties values
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+            ctx.beginPath();
+            ctx.arc(x - 5, y - 5, 4, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function masterGameExecutionLoop() {
+            if (!gameActive) return;
+            processPhysicsTick();
+            drawSceneView();
+            animationFrameId = requestAnimationFrame(masterGameExecutionLoop);
+        }
+
+        // --- SCENE VIEW TRANSITIONS MODAL STATE MANAGERS OVERLAYS ---
+        function runGameSetupLaunch() {
+            homeScreen.classList.add('hidden');
+            endScreen.classList.add('hidden');
+            
+            score = 0;
+            scoreHud.innerText = score;
+            statusHud.innerText = "LIVE";
+            statusHud.style.color = "#10b981";
+
+            initGridRowsSetup();
+            gameActive = true;
+            masterGameExecutionLoop();
+        }
+
+        function endGameSequence(isVictory) {
+            gameActive = false;
+            cancelAnimationFrame(animationFrameId);
+            
+            if (isVictory) {
+                endTitle.innerText = "VICTORY!";
+                endTitle.style.color = "#10b981";
+                endBody.innerText = `Sensational! You cleared out the field. Final Score: ${score}`;
+            } else {
+                endTitle.innerText = "GAME OVER";
+                endTitle.style.color = "#ef4444";
+                endBody.innerText = `The bubbles overran your safety parameter zone bounds line. Final Score: ${score}`;
+            }
+            statusHud.innerText = "ENDED";
+            statusHud.style.color = "#ef4444";
+            endScreen.classList.remove('hidden');
+        }
+
+        startBtn.addEventListener('click', runGameSetupLaunch);
+        restartBtn.addEventListener('click', runGameSetupLaunch);
+
+        // Run baseline setup render to format display snapshot maps initially before loops
+        reloadShooterMagazine();
+        drawSceneView();
+    </script>
+</body>
+</html>
